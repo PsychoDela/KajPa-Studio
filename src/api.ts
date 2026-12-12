@@ -8,16 +8,41 @@ import type {
 } from './types';
 
 const API_BASE = '/kajpa';
+const TOKEN_KEY = 'kajpa_studio_token';
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(cb: () => void) {
+  unauthorizedHandler = cb;
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null) {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
   const text = await res.text();
+  if (res.status === 401 && path !== '/admin/login') {
+    setStoredToken(null);
+    unauthorizedHandler?.();
+  }
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     try {
@@ -39,6 +64,17 @@ export interface VocabCatalogResponse {
 }
 
 export const studioApi = {
+  login: async (password: string): Promise<string> => {
+    const res = await request<{ token: string }>('/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+    setStoredToken(res.token);
+    return res.token;
+  },
+
+  verifySession: () => request<{ ok: boolean }>('/admin/verify'),
+
   getHealth: () => request<{ service: string; status: string }>('/health'),
 
   uploadImage: async (file: File, category: string): Promise<string> => {

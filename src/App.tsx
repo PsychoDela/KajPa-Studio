@@ -6,6 +6,8 @@ import {
   Compass,
   ImagePlus,
   Layers,
+  Lock,
+  LogOut,
   MapPin,
   Plus,
   RefreshCw,
@@ -13,7 +15,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { studioApi } from './api';
+import { getStoredToken, setStoredToken, setUnauthorizedHandler, studioApi } from './api';
 import { PhonePreview } from './components/PhonePreview';
 import {
   GRAMMAR_LEVEL_TEMPLATE,
@@ -31,6 +33,12 @@ import type {
 } from './types';
 
 export function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => Boolean(getStoredToken()));
+  const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getStoredToken()));
+  const [passwordInput, setPasswordInput] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+
   const [panel, setPanel] = useState<StudioPanel>('vocab');
   const [statusBanner, setStatusBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -156,8 +164,46 @@ export function App() {
   };
 
   useEffect(() => {
-    loadAll();
+    setUnauthorizedHandler(() => {
+      setIsAuthenticated(false);
+    });
+    if (!getStoredToken()) {
+      setAuthChecking(false);
+      return;
+    }
+    studioApi
+      .verifySession()
+      .then(() => {
+        setIsAuthenticated(true);
+        loadAll();
+      })
+      .catch(() => {
+        setStoredToken(null);
+        setIsAuthenticated(false);
+      })
+      .finally(() => setAuthChecking(false));
   }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setLoginBusy(true);
+    try {
+      await studioApi.login(passwordInput);
+      setPasswordInput('');
+      setIsAuthenticated(true);
+      await loadAll();
+    } catch (err: unknown) {
+      setLoginError(err instanceof Error ? err.message : 'Pogrešna šifra.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setStoredToken(null);
+    setIsAuthenticated(false);
+  };
 
   const activeMap = useMemo(
     () => maps.find((m) => m.map_id === selectedMapId) ?? mapForm,
@@ -358,6 +404,45 @@ export function App() {
     }
   };
 
+  if (authChecking) {
+    return (
+      <div className="login-screen">
+        <div className="login-card">
+          <div className="brand-logo large">K</div>
+          <h2>KajPa? Studio</h2>
+          <p className="login-sub">Provjeravam sesiju...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="login-screen">
+        <form className="login-card" onSubmit={handleLogin}>
+          <div className="brand-logo large">K</div>
+          <h2>KajPa? Studio</h2>
+          <p className="login-sub">Unesi šifru za uređivanje nivoa i baze</p>
+          <div className="login-input-wrap">
+            <Lock size={16} className="login-icon" />
+            <input
+              type="password"
+              placeholder="Šifra za Studio"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              autoFocus
+              required
+            />
+          </div>
+          {loginError && <div className="login-error">{loginError}</div>}
+          <button type="submit" className="btn-primary full" disabled={loginBusy}>
+            {loginBusy ? 'Otključavam...' : 'Otključaj Studio'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="studio-root">
       <header className="studio-topbar">
@@ -393,9 +478,14 @@ export function App() {
           </button>
         </nav>
 
-        <button type="button" className="refresh-btn" onClick={loadAll} disabled={loading}>
-          <RefreshCw size={15} /> {loading ? 'Učitavam...' : 'Osvježi bazu'}
-        </button>
+        <div className="head-actions">
+          <button type="button" className="refresh-btn" onClick={loadAll} disabled={loading}>
+            <RefreshCw size={15} /> {loading ? 'Učitavam...' : 'Osvježi bazu'}
+          </button>
+          <button type="button" className="refresh-btn" onClick={handleLogout} title="Zaključaj Studio">
+            <LogOut size={15} /> Odjava
+          </button>
+        </div>
       </header>
 
       {statusBanner && (
