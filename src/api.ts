@@ -63,7 +63,32 @@ export interface VocabCatalogResponse {
   words: VocabWord[];
 }
 
+export interface LearnerOverviewResponse {
+  total_learners: number;
+  known_words: {
+    word_id: string;
+    lemma: string;
+    gloss_bs: string;
+    mastery_state: string;
+    lapse_count: number;
+  }[];
+  difficult_words: {
+    word_id: string;
+    lemma: string;
+    gloss_bs: string;
+    mastery_state: string;
+    lapse_count: number;
+  }[];
+}
+
 export const studioApi = {
+  getLearnerOverview: () => request<LearnerOverviewResponse>('/admin/learner-overview'),
+
+  generateTTS: (text: string, voice: 'sl-SI-PetraNeural' | 'sl-SI-RokNeural' = 'sl-SI-PetraNeural') =>
+    request<{ url: string; voice: string }>('/admin/tts', {
+      method: 'POST',
+      body: JSON.stringify({ text, voice }),
+    }),
   login: async (password: string): Promise<string> => {
     const res = await request<{ token: string }>('/admin/login', {
       method: 'POST',

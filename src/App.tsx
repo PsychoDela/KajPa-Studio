@@ -12,10 +12,18 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
   Upload,
+  Volume2,
 } from 'lucide-react';
-import { getStoredToken, setStoredToken, setUnauthorizedHandler, studioApi } from './api';
+import {
+  getStoredToken,
+  type LearnerOverviewResponse,
+  setStoredToken,
+  setUnauthorizedHandler,
+  studioApi,
+} from './api';
 import { PhonePreview } from './components/PhonePreview';
 import {
   GRAMMAR_LEVEL_TEMPLATE,
@@ -107,6 +115,11 @@ export function App() {
     JSON.stringify(STORY_TEMPLATE, null, 2)
   );
 
+  // Learner profile overview & TTS generator
+  const [learnerOverview, setLearnerOverview] = useState<LearnerOverviewResponse | null>(null);
+  const [ttsVoice, setTtsVoice] = useState<'sl-SI-PetraNeural' | 'sl-SI-RokNeural'>('sl-SI-PetraNeural');
+  const [ttsBusy, setTtsBusy] = useState(false);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setStatusBanner({ type, text });
     window.setTimeout(() => setStatusBanner(null), 4500);
@@ -115,11 +128,13 @@ export function App() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [vocab, gram, st] = await Promise.all([
+      const [vocab, gram, st, overview] = await Promise.all([
         studioApi.getVocabCatalog(),
         studioApi.getGrammarLevels(),
         studioApi.getStories(),
+        studioApi.getLearnerOverview().catch(() => null),
       ]);
+      if (overview) setLearnerOverview(overview);
 
       setMaps(vocab.maps);
       setLocations(vocab.locations);
@@ -388,6 +403,126 @@ export function App() {
     }
   };
 
+  const wordsJsonCheck = useMemo(() => {
+    try {
+      const arr = JSON.parse(wordsJsonInput);
+      if (!Array.isArray(arr)) return { ok: false, label: 'Mora biti JSON niz [...]' };
+      return { ok: true, label: `✓ Validan JSON (${arr.length} riječi)` };
+    } catch (e: unknown) {
+      return { ok: false, label: e instanceof Error ? e.message : 'Neispravan JSON' };
+    }
+  }, [wordsJsonInput]);
+
+  const grammarJsonCheck = useMemo(() => {
+    try {
+      const g = JSON.parse(grammarJsonInput) as GrammarLevelRecord;
+      if (!g.level_id || !Array.isArray(g.payload?.sublevels)) {
+        return { ok: false, label: 'Nedostaje level_id ili payload.sublevels' };
+      }
+      return { ok: true, label: `✓ Validan JSON (${g.payload.sublevels.length} podnivoa)` };
+    } catch (e: unknown) {
+      return { ok: false, label: e instanceof Error ? e.message : 'Neispravan JSON' };
+    }
+  }, [grammarJsonInput]);
+
+  const storyJsonCheck = useMemo(() => {
+    try {
+      const s = JSON.parse(storyJsonInput) as StoryRecord;
+      if (!s.story_id || !Array.isArray(s.payload?.dialogue_steps)) {
+        return { ok: false, label: 'Nedostaje story_id ili payload.dialogue_steps' };
+      }
+      return {
+        ok: true,
+        label: `✓ Validan JSON (${s.payload.dialogue_steps.length} replika · ${s.payload.quiz_questions?.length ?? 0} pitanja)`,
+      };
+    } catch (e: unknown) {
+      return { ok: false, label: e instanceof Error ? e.message : 'Neispravan JSON' };
+    }
+  }, [storyJsonInput]);
+
+  const handleGenerateSmartTemplate = () => {
+    const diff = learnerOverview?.difficult_words ?? [];
+    const known = learnerOverview?.known_words ?? [];
+
+    if (panel === 'vocab') {
+      const seed = (diff.length > 0 ? diff : known).slice(0, 6);
+      if (seed.length === 0) {
+        setWordsJsonInput(JSON.stringify(VOCAB_WORDS_JSON_TEMPLATE, null, 2));
+        notify('ok', 'Ubačen osnovni JSON šablon (još nema zabilježenih riječi korisnika).');
+        return;
+      }
+      const generated = seed.map((item, idx) => {
+        const full = words.find((w) => w.word_id === item.word_id);
+        return {
+          word_id: `${deckForm.deck_id || 'custom'}_rev_${idx + 1}`,
+          word_order: idx + 1,
+          sloleks_id: full?.sloleks_id ?? '',
+          lemma: item.lemma,
+          gender: full?.gender ?? '',
+          pogovorni_variant: full?.pogovorni_variant ?? '',
+          collocation_sl: full?.collocation_sl || `Prosim, ponovimo besedo ${item.lemma}.`,
+          gloss_bs: item.gloss_bs || full?.gloss_bs || '',
+          trap_note_bs: full?.trap_note_bs || 'Fokusirano ponavljanje iz tvog profila znanja.',
+          audio_path: full?.audio_path ?? '',
+        };
+      });
+      setWordsJsonInput(JSON.stringify(generated, null, 2));
+      notify('ok', `Generisan podnivo od ${generated.length} teških/naučenih riječi iz baze!`);
+    } else if (panel === 'stories') {
+      const knownList = known.slice(0, 4).map((k) => k.lemma).join(', ') || 'kava, voda, račun';
+      const targetTrap = diff[0]?.lemma || 'kavo';
+      const customStory: StoryRecord = {
+        ...STORY_TEMPLATE,
+        story_id: `story_adaptive_${Date.now().toString().slice(-4)}`,
+        story_order: stories.length + 1,
+        title_sl: `Utrjevanje: ${targetTrap}`,
+        situation_bs: `Adaptivna priča koja podrazumijeva poznate riječi (${knownList}) i uvježbava "${targetTrap}".`,
+      };
+      setSelectedStoryId(customStory.story_id);
+      setStoryJsonInput(JSON.stringify(customStory, null, 2));
+      notify('ok', 'Generisan adaptivni šablon priče prema naučenim riječima!');
+    } else {
+      const copy: GrammarLevelRecord = {
+        ...GRAMMAR_LEVEL_TEMPLATE,
+        level_id: `gram_adaptive_${Date.now().toString().slice(-4)}`,
+        level_order: grammarLevels.length + 1,
+        subtitle_bs:
+          diff.length > 0
+            ? `Ciljana vježba za riječi s poteškoćama: ${diff.slice(0, 3).map((d) => d.lemma).join(', ')}`
+            : GRAMMAR_LEVEL_TEMPLATE.subtitle_bs,
+      };
+      setSelectedGrammarId(copy.level_id);
+      setGrammarJsonInput(JSON.stringify(copy, null, 2));
+      notify('ok', 'Generisan adaptivni gramatički šablon!');
+    }
+  };
+
+  const handleBatchGenerateWordTTS = async () => {
+    setTtsBusy(true);
+    try {
+      const arr = JSON.parse(wordsJsonInput) as Partial<VocabWord>[];
+      if (!Array.isArray(arr)) throw new Error('JSON za riječi mora biti niz.');
+      let count = 0;
+      const updated: Partial<VocabWord>[] = [];
+      for (const item of arr) {
+        const spokenText = (item.collocation_sl || item.lemma || '').trim();
+        if (spokenText && !item.audio_path) {
+          const res = await studioApi.generateTTS(spokenText, ttsVoice);
+          updated.push({ ...item, audio_path: res.url });
+          count++;
+        } else {
+          updated.push(item);
+        }
+      }
+      setWordsJsonInput(JSON.stringify(updated, null, 2));
+      notify('ok', `Generisano ${count} slovenskih .mp3 izgovora (${ttsVoice})!`);
+    } catch (err: unknown) {
+      notify('err', err instanceof Error ? err.message : 'Greška pri TTS generisanju.');
+    } finally {
+      setTtsBusy(false);
+    }
+  };
+
   const handleSaveStory = async () => {
     try {
       const parsed = JSON.parse(storyJsonInput) as StoryRecord;
@@ -460,30 +595,31 @@ export function App() {
             className={`panel-tab ${panel === 'vocab' ? 'active' : ''}`}
             onClick={() => setPanel('vocab')}
           >
-            <Compass size={16} /> Miza · Rječnik
+            <Compass size={16} /> <span className="tab-label">Miza · Rječnik</span>
           </button>
           <button
             type="button"
             className={`panel-tab ${panel === 'grammar' ? 'active' : ''}`}
             onClick={() => setPanel('grammar')}
           >
-            <Layers size={16} /> Tabla · Slovnica
+            <Layers size={16} /> <span className="tab-label">Tabla · Slovnica</span>
           </button>
           <button
             type="button"
             className={`panel-tab ${panel === 'stories' ? 'active' : ''}`}
             onClick={() => setPanel('stories')}
           >
-            <BookOpen size={16} /> Okno · Priče
+            <BookOpen size={16} /> <span className="tab-label">Okno · Priče</span>
           </button>
         </nav>
 
         <div className="head-actions">
           <button type="button" className="refresh-btn" onClick={loadAll} disabled={loading}>
-            <RefreshCw size={15} /> {loading ? 'Učitavam...' : 'Osvježi bazu'}
+            <RefreshCw size={15} className={loading ? 'spin' : undefined} />{' '}
+            <span className="btn-label">{loading ? 'Učitavam...' : 'Osvježi bazu'}</span>
           </button>
           <button type="button" className="refresh-btn" onClick={handleLogout} title="Zaključaj Studio">
-            <LogOut size={15} /> Odjava
+            <LogOut size={15} /> <span className="btn-label">Odjava</span>
           </button>
         </div>
       </header>
@@ -496,6 +632,57 @@ export function App() {
 
       <main className="studio-workspace">
         <section className="editor-pane">
+          {/* PROFIL ZNANJA IZ BAZE & PAMETNI GENERATOR */}
+          <div className="editor-card learner-card">
+            <div className="card-head">
+              <div>
+                <h3>Profil znanja korisnika ({learnerOverview?.total_learners ?? 0} naloga)</h3>
+                <div className="brand-sub">
+                  Podrazumijevaj naučene riječi i automatski pojačaj riječi s kojima korisnik ima teškoće
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={handleGenerateSmartTemplate}
+              >
+                <Sparkles size={14} /> Sastavi šablon iz profila znanja
+              </button>
+            </div>
+            <div className="learner-pills-grid">
+              <div>
+                <span className="pill-group-title">
+                  ✓ Naučene riječi ({learnerOverview?.known_words.length ?? 0}):
+                </span>
+                <div className="mini-pills">
+                  {(learnerOverview?.known_words ?? []).slice(0, 10).map((w) => (
+                    <span key={w.word_id} className="word-stat-pill known" title={w.gloss_bs}>
+                      {w.lemma}
+                    </span>
+                  ))}
+                  {(learnerOverview?.known_words.length ?? 0) === 0 && (
+                    <span className="empty-stat">Nema još sinhronizovanih riječi</span>
+                  )}
+                </div>
+              </div>
+              <div>
+                <span className="pill-group-title">
+                  ⚠ Teške riječi / greške ({learnerOverview?.difficult_words.length ?? 0}):
+                </span>
+                <div className="mini-pills">
+                  {(learnerOverview?.difficult_words ?? []).slice(0, 10).map((w) => (
+                    <span key={w.word_id} className="word-stat-pill trap" title={w.gloss_bs}>
+                      {w.lemma} ({w.lapse_count}x)
+                    </span>
+                  ))}
+                  {(learnerOverview?.difficult_words.length ?? 0) === 0 && (
+                    <span className="empty-stat">Nema zabilježenih zamki</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {panel === 'vocab' && (
             <div className="editor-stack">
               {/* 1. MAPA */}
@@ -686,15 +873,34 @@ export function App() {
               <div className="editor-card">
                 <div className="card-head">
                   <h3>3. Podnivo (1–5) & Riječi (JSON)</h3>
-                  <button
-                    type="button"
-                    className="btn-outline"
-                    onClick={() =>
-                      setWordsJsonInput(JSON.stringify(VOCAB_WORDS_JSON_TEMPLATE, null, 2))
-                    }
-                  >
-                    <ClipboardPaste size={14} /> Ubaci JSON šablon
-                  </button>
+                  <div className="head-actions">
+                    <select
+                      value={ttsVoice}
+                      onChange={(e) =>
+                        setTtsVoice(e.target.value as 'sl-SI-PetraNeural' | 'sl-SI-RokNeural')
+                      }
+                    >
+                      <option value="sl-SI-PetraNeural">Petra (SL ženski)</option>
+                      <option value="sl-SI-RokNeural">Rok (SL muški)</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      disabled={ttsBusy || !wordsJsonCheck.ok}
+                      onClick={handleBatchGenerateWordTTS}
+                    >
+                      <Volume2 size={14} /> {ttsBusy ? 'Generišem MP3...' : 'Generiši TTS (.mp3)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() =>
+                        setWordsJsonInput(JSON.stringify(VOCAB_WORDS_JSON_TEMPLATE, null, 2))
+                      }
+                    >
+                      <ClipboardPaste size={14} /> Ubaci JSON šablon
+                    </button>
+                  </div>
                 </div>
                 <div className="form-grid-3">
                   <label>
@@ -728,7 +934,12 @@ export function App() {
                   </label>
                 </div>
                 <label className="json-label">
-                  Zalijepi JSON niz riječi za ovaj podnivo:
+                  <span className="json-header-row">
+                    <span>Zalijepi JSON niz riječi za ovaj podnivo:</span>
+                    <span className={`json-badge ${wordsJsonCheck.ok ? 'ok' : 'err'}`}>
+                      {wordsJsonCheck.label}
+                    </span>
+                  </span>
                   <textarea
                     rows={10}
                     className="json-editor"
@@ -787,6 +998,12 @@ export function App() {
                 <code>CLOZE_CONTEXT</code>). Na telefonu desno možeš kliknuti na podnivoe 1–5 i
                 odmah testirati svaku igru!
               </p>
+              <div className="json-header-row">
+                <span>JSON definicija gramatičkog nivoa:</span>
+                <span className={`json-badge ${grammarJsonCheck.ok ? 'ok' : 'err'}`}>
+                  {grammarJsonCheck.label}
+                </span>
+              </div>
               <textarea
                 rows={24}
                 className="json-editor"
@@ -861,6 +1078,12 @@ export function App() {
                 3 pitanja razumijevanja i ključnim frazama. Uploadaj sliku lokacije da se odmah vidi
                 kroz prozor i u chatu na pregledu desno!
               </p>
+              <div className="json-header-row">
+                <span>JSON definicija priče:</span>
+                <span className={`json-badge ${storyJsonCheck.ok ? 'ok' : 'err'}`}>
+                  {storyJsonCheck.label}
+                </span>
+              </div>
               <textarea
                 rows={24}
                 className="json-editor"
