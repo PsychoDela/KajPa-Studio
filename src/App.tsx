@@ -363,6 +363,11 @@ export function App() {
         saved,
       ]);
       setSelectedLocationId(saved.location_id);
+      setDeckForm((prev) => ({
+        ...prev,
+        location_id: saved.location_id,
+        cluster_id: saved.location_id,
+      }));
       setPinPlacementMode(false);
       notify('ok', `Pin "${saved.name_sl}" sačuvan na (${saved.map_x}, ${saved.map_y})!`);
     } catch (err: unknown) {
@@ -372,10 +377,36 @@ export function App() {
 
   const handleSaveDeckAndWords = async () => {
     try {
+      const resolvedLocationId = (
+        selectedLocationId ||
+        deckForm.location_id ||
+        locForm.location_id ||
+        mapLocations[0]?.location_id ||
+        ''
+      ).trim();
+      const resolvedDeckId = deckForm.deck_id.trim();
+      const resolvedTopicSl = deckForm.topic_sl.trim();
+
+      if (!resolvedLocationId) {
+        notify('err', 'Prvo sačuvaj ili odaberi Lokaciju (pin) u koraku 2.');
+        return;
+      }
+      if (!resolvedDeckId) {
+        notify('err', 'Unesi Deck ID u koraku 3 (npr. center_sub1).');
+        return;
+      }
+      if (!resolvedTopicSl) {
+        notify('err', 'Unesi Temu (SL) u koraku 3.');
+        return;
+      }
+
       const deckPayload: VocabDeck = {
         ...deckForm,
-        location_id: selectedLocationId || deckForm.location_id,
-        cluster_id: deckForm.cluster_id || selectedLocationId || deckForm.location_id,
+        deck_id: resolvedDeckId,
+        topic_sl: resolvedTopicSl,
+        topic_bs: deckForm.topic_bs.trim() || resolvedTopicSl,
+        location_id: resolvedLocationId,
+        cluster_id: deckForm.cluster_id.trim() || resolvedLocationId,
       };
       const savedDeck = await studioApi.saveDeck(deckPayload);
       setDecks((prev) => [...prev.filter((d) => d.deck_id !== savedDeck.deck_id), savedDeck]);
@@ -1095,9 +1126,30 @@ export function App() {
                 </div>
                 <div className="form-grid-3">
                   <label>
+                    Lokacija (Pin)
+                    <select
+                      value={selectedLocationId || deckForm.location_id || mapLocations[0]?.location_id || ''}
+                      onChange={(e) => {
+                        const locId = e.target.value;
+                        setSelectedLocationId(locId);
+                        setDeckForm((prev) => ({ ...prev, location_id: locId, cluster_id: locId }));
+                      }}
+                    >
+                      {mapLocations.length === 0 && (
+                        <option value="">— Prvo sačuvaj pin u koraku 2 —</option>
+                      )}
+                      {mapLocations.map((l) => (
+                        <option key={l.location_id} value={l.location_id}>
+                          {l.name_sl} ({l.location_id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
                     Deck ID
                     <input
                       value={deckForm.deck_id}
+                      placeholder="npr. center_sub1"
                       onChange={(e) => setDeckForm({ ...deckForm, deck_id: e.target.value })}
                     />
                   </label>
@@ -1105,7 +1157,16 @@ export function App() {
                     Tema (SL)
                     <input
                       value={deckForm.topic_sl}
+                      placeholder="npr. Pozdravi in vljudnost"
                       onChange={(e) => setDeckForm({ ...deckForm, topic_sl: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Tema (BS)
+                    <input
+                      value={deckForm.topic_bs}
+                      placeholder="npr. Pozdravi i ljubaznost"
+                      onChange={(e) => setDeckForm({ ...deckForm, topic_bs: e.target.value })}
                     />
                   </label>
                   <label>
@@ -1113,7 +1174,7 @@ export function App() {
                     <input
                       type="number"
                       min={1}
-                      max={5}
+                      max={6}
                       value={deckForm.sublevel_order}
                       onChange={(e) =>
                         setDeckForm({
