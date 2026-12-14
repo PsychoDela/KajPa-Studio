@@ -549,6 +549,61 @@ export function App() {
     }
   };
 
+  const handleBatchGenerateStoryTTS = async () => {
+    setTtsBusy(true);
+    try {
+      const parsed = JSON.parse(storyJsonInput) as StoryRecord;
+      if (!parsed || !Array.isArray(parsed.payload?.dialogue_steps)) {
+        throw new Error('Neispravan JSON priče (nedostaje payload.dialogue_steps).');
+      }
+      let count = 0;
+      const updatedSteps = [];
+      for (const step of parsed.payload.dialogue_steps) {
+        const nextStep: Record<string, unknown> = { ...step };
+        if (step.kind === 'choice' && Array.isArray(step.options)) {
+          const updatedOpts = [];
+          for (const opt of step.options) {
+            const nextOpt: Record<string, unknown> = { ...opt };
+            if (opt.is_correct && opt.text_knjizni && !nextOpt.audio_path) {
+              const res = await studioApi.generateTTS(opt.text_knjizni, ttsVoice);
+              nextOpt.audio_path = res.url;
+              count++;
+            }
+            updatedOpts.push(nextOpt);
+          }
+          nextStep.options = updatedOpts;
+        } else {
+          const knj = (step.knjizni || '').trim();
+          const pog = (step.pogovorni || '').trim();
+          if (knj && !nextStep.audio_path) {
+            const res = await studioApi.generateTTS(knj, ttsVoice);
+            nextStep.audio_path = res.url;
+            count++;
+          }
+          if (pog && pog !== knj && !nextStep.audio_pogovorni_path) {
+            const res = await studioApi.generateTTS(pog, ttsVoice);
+            nextStep.audio_pogovorni_path = res.url;
+            count++;
+          }
+        }
+        updatedSteps.push(nextStep);
+      }
+      const nextStory = {
+        ...parsed,
+        payload: {
+          ...parsed.payload,
+          dialogue_steps: updatedSteps,
+        },
+      };
+      setStoryJsonInput(JSON.stringify(nextStory, null, 2));
+      notify('ok', `Generisano ${count} slovenskih .mp3 izgovora za priču (${ttsVoice})!`);
+    } catch (err: unknown) {
+      notify('err', err instanceof Error ? err.message : 'Greška pri TTS generisanju za priču.');
+    } finally {
+      setTtsBusy(false);
+    }
+  };
+
   const handleSaveStory = async () => {
     try {
       const parsed = JSON.parse(storyJsonInput) as StoryRecord;
@@ -1192,6 +1247,23 @@ export function App() {
                     <ImagePlus size={14} /> Upload sliku pozadine
                     <input type="file" accept="image/*" hidden onChange={handleStoryImageUpload} />
                   </label>
+                  <select
+                    value={ttsVoice}
+                    onChange={(e) =>
+                      setTtsVoice(e.target.value as 'sl-SI-PetraNeural' | 'sl-SI-RokNeural')
+                    }
+                  >
+                    <option value="sl-SI-PetraNeural">Petra (SL ženski)</option>
+                    <option value="sl-SI-RokNeural">Rok (SL muški)</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    disabled={ttsBusy || !storyJsonCheck.ok}
+                    onClick={handleBatchGenerateStoryTTS}
+                  >
+                    <Volume2 size={14} /> {ttsBusy ? 'Generišem MP3...' : 'Generiši TTS (.mp3)'}
+                  </button>
                   <button
                     type="button"
                     className="btn-outline"
