@@ -2439,3 +2439,54 @@ textarea:focus {
     scroll-behavior: auto !important;
   }
 }
+
+/* -------------------- IMAGE PROMPT HELPER CARD -------------------- */
+.prompt-helper-card {
+  border-color: rgba(36, 138, 116, 0.35);
+}
+
+.prompt-input-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.prompt-loc-field {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.prompt-loc-field input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 9px 12px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.prompt-copy-btn {
+  height: 38px;
+  white-space: nowrap;
+}
+
+.prompt-preview-box {
+  width: 100%;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  color: var(--emerald-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}

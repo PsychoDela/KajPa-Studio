@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Check,
   CheckCircle2,
   ClipboardPaste,
   Compass,
+  Copy,
   ImagePlus,
   Layers,
   Lock,
@@ -119,6 +121,30 @@ export function App() {
   const [learnerOverview, setLearnerOverview] = useState<LearnerOverviewResponse | null>(null);
   const [ttsVoice, setTtsVoice] = useState<'sl-SI-PetraNeural' | 'sl-SI-RokNeural'>('sl-SI-PetraNeural');
   const [ttsBusy, setTtsBusy] = useState(false);
+
+  // Image prompt generator
+  const [promptKind, setPromptKind] = useState<'map' | 'story'>('map');
+  const [promptLocation, setPromptLocation] = useState<string>('Ljubljana (Tromostovje, rijeka Ljubljanica, Ljubljanski grad)');
+  const [promptCopied, setPromptCopied] = useState<boolean>(false);
+
+  const generatedImagePrompt = useMemo(() => {
+    const loc = promptLocation.trim() || '[UNESI LOKACIJU]';
+    if (promptKind === 'map') {
+      return `Vertical 9:16 portrait top-down illustrated city map of ${loc}, Slovenia, in a cohesive Tactile Alpine Modernism editorial illustration style. Warm alabaster parchment paper background (#F8F7F4), terracotta tiled roofs (#D96B27), muted alpine emerald green parks and trees (#1B6B5A), soft slate-blue river/water, crisp clean architectural ink outlines, subtle hand-crafted storybook cartography feel. Real-world geographic layout with clear recognizable landmarks, streets, and open plazas so UI map pins can sit cleanly on top. Strictly NO text, NO street names, NO labels, NO numbers, NO UI pins, NO borders or frames, flat even warm daylight lighting.`;
+    }
+    return `Vertical 9:16 portrait editorial cartoon illustration of ${loc}, Slovenia, viewed from eye level in a warm Tactile Alpine Modernism storybook style. Semi-flat illustrated architecture with crisp subtle ink outlines, warm alabaster and limestone facades (#F8F7F4), terracotta accents (#D96B27), alpine emerald foliage (#1B6B5A), soft golden morning sunlight and gentle atmospheric depth. Clean, uncluttered composition suitable as a mobile app story background behind chat bubbles. Strictly NO text, NO signs with readable words, NO speech bubbles, NO UI elements, NO watermarks.`;
+  }, [promptKind, promptLocation]);
+
+  const handleCopyImagePrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedImagePrompt);
+      setPromptCopied(true);
+      notify('ok', 'Prompt za generisanje slike kopiran!');
+      window.setTimeout(() => setPromptCopied(false), 2000);
+    } catch {
+      notify('err', 'Nije moguće automatski kopirati — označi tekst i kopiraj ručno.');
+    }
+  };
 
   const notify = (type: 'ok' | 'err', text: string) => {
     setStatusBanner({ type, text });
@@ -593,7 +619,10 @@ export function App() {
           <button
             type="button"
             className={`panel-tab ${panel === 'vocab' ? 'active' : ''}`}
-            onClick={() => setPanel('vocab')}
+            onClick={() => {
+              setPanel('vocab');
+              setPromptKind('map');
+            }}
           >
             <Compass size={16} /> <span className="tab-label">Miza · Rječnik</span>
           </button>
@@ -607,7 +636,10 @@ export function App() {
           <button
             type="button"
             className={`panel-tab ${panel === 'stories' ? 'active' : ''}`}
-            onClick={() => setPanel('stories')}
+            onClick={() => {
+              setPanel('stories');
+              setPromptKind('story');
+            }}
           >
             <BookOpen size={16} /> <span className="tab-label">Okno · Priče</span>
           </button>
@@ -683,26 +715,104 @@ export function App() {
             </div>
           </div>
 
+          {/* GENERATOR PROMPTA ZA SLIKE */}
+          {(panel === 'vocab' || panel === 'stories') && (
+            <div className="editor-card prompt-helper-card">
+              <div className="card-head">
+                <div>
+                  <h3>Prompt za generisanje slike (KajPa? stil)</h3>
+                  <div className="brand-sub">
+                    Upiši lokaciju i kopiraj gotov prompt za mapu ili pozadinu priče
+                  </div>
+                </div>
+                <div className="head-actions">
+                  <button
+                    type="button"
+                    className={`btn-outline ${promptKind === 'map' ? 'active-pin' : ''}`}
+                    onClick={() => setPromptKind('map')}
+                  >
+                    🗺️ Mapa grada
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-outline ${promptKind === 'story' ? 'active-pin' : ''}`}
+                    onClick={() => setPromptKind('story')}
+                  >
+                    🪟 Scena priče
+                  </button>
+                </div>
+              </div>
+              <div className="prompt-input-row">
+                <label className="prompt-loc-field">
+                  Lokacija koju želiš generisati
+                  <input
+                    value={promptLocation}
+                    onChange={(e) => setPromptLocation(e.target.value)}
+                    placeholder="npr. Bledsko jezero, Maribor Lent, Kavarna ob Ljubljanici..."
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn-primary prompt-copy-btn"
+                  onClick={handleCopyImagePrompt}
+                >
+                  {promptCopied ? <Check size={15} /> : <Copy size={15} />}
+                  {promptCopied ? 'Kopirano!' : 'Kopiraj prompt'}
+                </button>
+              </div>
+              <textarea
+                readOnly
+                rows={4}
+                className="prompt-preview-box"
+                value={generatedImagePrompt}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </div>
+          )}
+
           {panel === 'vocab' && (
             <div className="editor-stack">
               {/* 1. MAPA */}
               <div className="editor-card">
                 <div className="card-head">
                   <h3>1. Mapa (Regija)</h3>
-                  <select
-                    value={selectedMapId}
-                    onChange={(e) => {
-                      const m = maps.find((x) => x.map_id === e.target.value);
-                      setSelectedMapId(e.target.value);
-                      if (m) setMapForm(m);
-                    }}
-                  >
-                    {maps.map((m) => (
-                      <option key={m.map_id} value={m.map_id}>
-                        {m.name_sl} ({m.map_id})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="head-actions">
+                    <select
+                      value={selectedMapId}
+                      onChange={(e) => {
+                        const m = maps.find((x) => x.map_id === e.target.value);
+                        setSelectedMapId(e.target.value);
+                        if (m) setMapForm(m);
+                      }}
+                    >
+                      {maps.length === 0 && (
+                        <option value={mapForm.map_id}>Nova mapa ({mapForm.map_id})</option>
+                      )}
+                      {maps.map((m) => (
+                        <option key={m.map_id} value={m.map_id}>
+                          {m.name_sl} ({m.map_id})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        const newId = `map_${Date.now().toString().slice(-4)}`;
+                        setSelectedMapId(newId);
+                        setMapForm({
+                          map_id: newId,
+                          map_order: maps.length + 1,
+                          name_sl: '',
+                          name_bs: '',
+                          theme_key: 'custom',
+                          image_url: '',
+                        });
+                      }}
+                    >
+                      <Plus size={14} /> Nova mapa
+                    </button>
+                  </div>
                 </div>
                 <div className="form-grid-2">
                   <label>
@@ -890,6 +1000,32 @@ export function App() {
                       onClick={handleBatchGenerateWordTTS}
                     >
                       <Volume2 size={14} /> {ttsBusy ? 'Generišem MP3...' : 'Generiši TTS (.mp3)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        const locId = selectedLocationId || locForm.location_id || 'loc_1';
+                        const locDecksCount = decks.filter((d) => d.location_id === locId).length;
+                        const nextOrder = Math.min(locDecksCount + 1, 5);
+                        const newDeckId = `${locId}_sub${nextOrder}`;
+                        setSelectedDeckId(newDeckId);
+                        setDeckForm({
+                          deck_id: newDeckId,
+                          location_id: locId,
+                          sublevel_order: nextOrder,
+                          is_closing_test: false,
+                          tier: locForm.tier || 'A1',
+                          cluster_id: locId,
+                          cluster_order: locForm.location_order || 1,
+                          deck_order: nextOrder,
+                          topic_sl: '',
+                          topic_bs: '',
+                          icon_key: locForm.icon_key || 'book',
+                        });
+                      }}
+                    >
+                      <Plus size={14} /> Novi podnivo
                     </button>
                     <button
                       type="button"
