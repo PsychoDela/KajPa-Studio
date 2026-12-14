@@ -283,6 +283,7 @@ export function App() {
   }, [storyJsonInput, stories]);
 
   const handleSelectLocation = (locId: string) => {
+    setPinPlacementMode(false);
     setSelectedLocationId(locId);
     const found = locations.find((l) => l.location_id === locId);
     if (found) setLocForm(found);
@@ -308,6 +309,7 @@ export function App() {
   };
 
   const handleSelectDeck = (deckId: string) => {
+    setPinPlacementMode(false);
     setSelectedDeckId(deckId);
     const found = decks.find((d) => d.deck_id === deckId);
     if (found) setDeckForm(found);
@@ -356,7 +358,21 @@ export function App() {
 
   const handleSaveLocation = async () => {
     try {
-      const payload = { ...locForm, map_id: selectedMapId };
+      const targetMapId = (selectedMapId || mapForm.map_id || 'map_ljubljana').trim();
+      // Ako mapa još nije sačuvana u Oracle bazi, automatski je prvo sačuvaj da FK ne pukne (500)
+      if (!maps.some((m) => m.map_id === targetMapId)) {
+        const mapToSave: VocabMap = {
+          ...mapForm,
+          map_id: targetMapId,
+          name_sl: mapForm.name_sl.trim() || 'Ljubljana',
+          name_bs: mapForm.name_bs.trim() || mapForm.name_sl.trim() || 'Ljubljana',
+        };
+        const savedMap = await studioApi.saveMap(mapToSave);
+        setMaps((prev) => [...prev.filter((m) => m.map_id !== savedMap.map_id), savedMap]);
+        setSelectedMapId(savedMap.map_id);
+      }
+
+      const payload = { ...locForm, map_id: targetMapId };
       const saved = await studioApi.saveLocation(payload);
       setLocations((prev) => [
         ...prev.filter((l) => l.location_id !== saved.location_id),
@@ -1395,6 +1411,7 @@ export function App() {
             selectedDeckId={selectedDeckId}
             pinPlacementMode={pinPlacementMode}
             onPlacePin={(x, y) => {
+              setPinPlacementMode(false);
               setLocForm((prev) => ({ ...prev, map_x: x, map_y: y }));
               setLocations((prev) => {
                 const exists = prev.some((l) => l.location_id === locForm.location_id);
